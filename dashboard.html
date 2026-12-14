@@ -93,6 +93,13 @@ td a { color: inherit; }
 #tip b { font: 500 14px var(--font-mono); display: block; }
 .err { background: var(--surface); border: 1px solid var(--warn); color: var(--warn); border-radius: 8px; padding: 16px; }
 .foot { color: var(--muted); font-size: 12.5px; margin-top: 20px; }
+.cardhead { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.cardhead h2 { margin: 0; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: 13px var(--font-body); background: var(--surface); color: var(--muted); border: 0; border-left: 1px solid var(--line); padding: 4px 11px; cursor: pointer; }
+.seg button:first-child { border-left: 0; }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .hrow { grid-template-columns: 120px 1fr 56px; } h1 { font-size: 1.6rem; } }
 </style>
 </head>
@@ -131,13 +138,19 @@ td a { color: inherit; }
       <div id="monthly"></div>
       <p class="note" id="monthlyNote"></p>
     </section>
-    <section class="card">
-      <h2>Mest vekst siden forrige synk</h2>
-      <ol class="top" id="growth"></ol>
-    </section>
-    <section class="card">
-      <h2>Flest avspillinger totalt</h2>
+    <section class="card" id="mostPlayed">
+      <div class="cardhead">
+        <h2>Mest spilt</h2>
+        <div class="seg" role="group" aria-label="Periode">
+          <button type="button" data-period="day">Dag</button>
+          <button type="button" data-period="week">Uke</button>
+          <button type="button" data-period="month">30 dager</button>
+          <button type="button" data-period="lastmonth" id="lastMonthBtn">Forrige måned</button>
+          <button type="button" data-period="all">Totalt</button>
+        </div>
+      </div>
       <ol class="top" id="top"></ol>
+      <p class="note" id="periodNote"></p>
     </section>
     <section class="card">
       <h2>Snitt avspillinger per sang, etter tema</h2>
@@ -190,7 +203,11 @@ td a { color: inherit; }
   };
   var MONTHS = ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des'];
   var $ = function (id) { return document.getElementById(id); };
-  var all = [], hist = [], prevMap = {}, prevDate = '';
+  var all = [], hist = [], prevMap = {}, prevDate = '', lastDate = '', period = 'week';
+  var PERIOD_DAYS = { day: 1, week: 7, month: 30 };
+  var PERIOD_NAME = { day: 'siste døgn', week: 'siste uke', month: 'siste 30 dager' };
+  var MONTHS_FULL = ['januar', 'februar', 'mars', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'desember'];
+  var endDate = '', lastMonthName = '';
   var f = { bio: false, lang: '', year: '' }, sort = { key: 'plays', dir: -1 }, q = '', shown = 50;
 
   function nf(n) { return (n || 0).toLocaleString('nb-NO'); }
@@ -240,7 +257,7 @@ td a { color: inherit; }
     list.forEach(function (s) { plays += s.plays; likes += s.likes; delta += s.delta || 0; if (s.date >= cutoff) recent++; });
     var items = [
       ['Sanger', nf(list.length), recent ? '+' + recent + ' siste 30 dager' : 'ingen nye siste 30 dager', recent > 0],
-      ['Avspillinger', nf(plays), prevDate ? '+' + nf(delta) + ' siden ' + fmtDate(prevDate) : '', delta > 0],
+      ['Avspillinger', nf(plays), prevDate ? '+' + nf(delta) + ' ' + (period === 'lastmonth' ? 'i ' + lastMonthName : PERIOD_NAME[period]) : '', delta > 0],
       ['Likes', nf(likes), '', false],
       ['Likes per 100 avsp.', plays ? (likes / plays * 100).toLocaleString('nb-NO', { maximumFractionDigits: 1 }) : '–', '', false],
       ['Snitt avsp. per sang', list.length ? nf(Math.round(plays / list.length)) : '–', '', false]
@@ -384,16 +401,60 @@ td a { color: inherit; }
     });
   }
 
+  // Rolling periods: from the newest snapshot at least N days older than the newest one, up to now.
+  // Last whole month: between the snapshots closest to the first day of last month and of this month.
+  function closestTo(day) {
+    var t = Date.parse(day), best = null;
+    hist.forEach(function (h) { var d = Math.abs(Date.parse(h.date) - t); if (!best || d < best.d || (d === best.d && h.date < best.h.date)) best = { h: h, d: d }; });
+    return best ? best.h : null;
+  }
+  function setPeriod(p) {
+    period = p; prevMap = {}; prevDate = ''; endDate = lastDate;
+    var endMap = null;
+    if (p === 'lastmonth' && hist.length >= 2) {
+      var now = new Date(lastDate), y = now.getUTCFullYear(), m = now.getUTCMonth();
+      var thisFirst = y + '-' + String(m + 1).padStart(2, '0') + '-01';
+      var py = m === 0 ? y - 1 : y, pm = m === 0 ? 12 : m;
+      var prevFirst = py + '-' + String(pm).padStart(2, '0') + '-01';
+      var a = closestTo(prevFirst), b = closestTo(thisFirst);
+      if (a && b && a.date < b.date) { prevMap = a.per_song || {}; prevDate = a.date; endMap = b.per_song || {}; endDate = b.date; }
+    } else if (p !== 'all' && hist.length >= 2) {
+      var last = new Date(lastDate), base = null;
+      for (var i = hist.length - 2; i >= 0; i--) { if ((last - new Date(hist[i].date)) / 864e5 >= PERIOD_DAYS[p]) { base = hist[i]; break; } }
+      if (!base) base = hist[0];
+      prevMap = base.per_song || {}; prevDate = base.date;
+    }
+    all.forEach(function (s) {
+      var prev = prevMap[s.id], end = endMap ? (endMap[s.id] ? endMap[s.id][0] : 0) : s.plays;
+      s.delta = prevDate ? end - (prev ? prev[0] : 0) : null;
+    });
+    document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.period === p)); });
+  }
+
+  function renderMostPlayed(list) {
+    var note = $('periodNote');
+    if (period === 'all' || !prevDate) {
+      var byPlays = list.slice().sort(function (a, b) { return b.plays - a.plays; });
+      renderList('top', byPlays.slice(0, 10), function (s, m) { metaText(m, nf(s.plays), '· ♥ ' + nf(s.likes)); });
+      note.textContent = period === 'all' ? 'Alle avspillinger siden publisering.' : 'For lite historikk for denne perioden.';
+      return;
+    }
+    var grow = list.filter(function (s) { return s.delta > 0; }).sort(function (a, b) { return b.delta - a.delta; });
+    renderList('top', grow.slice(0, 10), function (s, m) { metaText(m, '+' + nf(s.delta), '· ' + nf(s.plays) + ' totalt'); });
+    var days = Math.round((new Date(endDate) - new Date(prevDate)) / 864e5);
+    var txt = 'Nye avspillinger fra ' + fmtDate(prevDate) + ' til ' + fmtDate(endDate) + ' (' + days + (days === 1 ? ' dag' : ' dager') + ').';
+    if (period === 'lastmonth') txt = 'Hele ' + lastMonthName + ': ' + txt.charAt(0).toLowerCase() + txt.slice(1) + ' Målt mellom synkene nærmest månedsskiftene.';
+    else if (days > PERIOD_DAYS[period]) txt += ' Ingen synk på nøyaktig ' + PERIOD_DAYS[period] + (PERIOD_DAYS[period] === 1 ? ' dag' : ' dager') + ' tilbake, så perioden er litt lengre.';
+    note.textContent = txt;
+  }
+
   function render() {
     var list = filtered();
     renderStats(list);
     renderTrend();
     renderMonthly(list);
     renderThemes(list);
-    var byPlays = list.slice().sort(function (a, b) { return b.plays - a.plays; });
-    renderList('top', byPlays.slice(0, 10), function (s, m) { metaText(m, nf(s.plays), '· ♥ ' + nf(s.likes)); });
-    var grow = list.filter(function (s) { return s.delta > 0; }).sort(function (a, b) { return b.delta - a.delta; });
-    renderList('growth', grow.slice(0, 10), function (s, m) { metaText(m, '+' + nf(s.delta), '· ' + nf(s.plays) + ' totalt'); });
+    renderMostPlayed(list);
     var newest = list.filter(function (s) { return s.date; }).sort(function (a, b) { return b.date.localeCompare(a.date); });
     renderList('newest', newest.slice(0, 8), function (s, m) { metaText(m, nf(s.plays), '· ' + fmtDate(s.date)); });
     renderTable(list);
@@ -412,6 +473,9 @@ td a { color: inherit; }
         renderTable(filtered());
       });
     });
+    document.querySelectorAll('.seg button').forEach(function (b) {
+      b.addEventListener('click', function () { setPeriod(b.dataset.period); render(); });
+    });
     var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(render, 150); });
   }
 
@@ -421,22 +485,22 @@ td a { color: inherit; }
   ]).then(function (res) {
     var db = res[0];
     hist = (res[1].snapshots || []).slice().sort(function (a, b) { return a.date.localeCompare(b.date); });
-    if (hist.length >= 2) {
-      // Sync runs daily: compare with the latest snapshot at least 7 days older than the newest one.
-      var last = new Date(hist[hist.length - 1].date), base = hist[0];
-      for (var i = hist.length - 2; i >= 0; i--) { if ((last - new Date(hist[i].date)) / 864e5 >= 7) { base = hist[i]; break; } }
-      prevMap = base.per_song || {}; prevDate = base.date;
+    lastDate = hist.length ? hist[hist.length - 1].date : '';
+    if (lastDate) {
+      var lm = new Date(lastDate).getUTCMonth();
+      lastMonthName = MONTHS_FULL[lm === 0 ? 11 : lm - 1];
+      $('lastMonthBtn').textContent = lastMonthName.charAt(0).toUpperCase() + lastMonthName.slice(1);
     }
     all = db.songs.map(function (s) {
-      var plays = s.play_count || 0, prev = prevMap[s.id];
+      var plays = s.play_count || 0;
       return {
         id: s.id, title: s.title || '(uten tittel)', url: s.url || ('https://suno.com/song/' + s.id),
         plays: plays, likes: s.upvote_count || 0, date: (s.created_at || '').slice(0, 10),
         theme: s.primary_theme, unclassified: !!s._needs_classification, bio: !!s.is_biology,
-        lang: s.language || 'en', style: s.tags || '',
-        delta: prevDate ? plays - (prev ? prev[0] : 0) : null
+        lang: s.language || 'en', style: s.tags || '', delta: null
       };
     });
+    setPeriod('week');
     var years = {}; all.forEach(function (s) { if (s.date) years[s.date.slice(0, 4)] = 1; });
     Object.keys(years).sort().reverse().forEach(function (y) { var o = el('option', null, y); o.value = y; $('fYear').appendChild(o); });
     var synced = db.metadata && db.metadata.last_synced ? fmtDate(db.metadata.last_synced.slice(0, 10)) : '–';
