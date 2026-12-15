@@ -615,6 +615,7 @@ function renderTable(data) {
   document.getElementById('btnNext').style.opacity = currentPage >= totalPages - 1 ? '.4' : '1';
 
   const tbody = document.getElementById('songTableBody');
+  currentBtn = null;
   if (!page.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="no-results">No songs match the current filters.</td></tr>`;
     return;
@@ -624,8 +625,8 @@ function renderTable(data) {
     const genres = Array.isArray(s.musical_genre) ? s.musical_genre.slice(0,3).join(', ') : String(s.musical_genre).split(',').slice(0,2).join(', ');
     const langBadge = `<span class="badge badge-${s.language}">${s.language.toUpperCase()}</span>`;
     const barW = Math.max(4, Math.round(s.play_count / MAX_PLAYS * 80));
-    const playBtn = s.audio_url
-      ? `<button class="play-btn" data-url="${s.audio_url}" onclick="togglePlay(this)" title="Play / Pause">▶</button>`
+    const playBtn = s.id
+      ? `<button class="play-btn" data-id="${s.id}" onclick="togglePlay(this)" title="Play">▶</button>`
       : '';
     return `<tr>
       <td style="text-align:center;padding:9px 6px;">${playBtn}</td>
@@ -657,21 +658,30 @@ function renderTable(data) {
 // ════════════════════════════════════════════
 //  AUDIO PLAYER
 // ════════════════════════════════════════════
-let currentAudio = null, currentBtn = null;
+// Suno's CDN now needs signed links, so plain mp3 URLs no longer play.
+// The ▶ button opens Suno's own embed player in a row under the song.
+let currentBtn = null;
+
+function closePlayer() {
+  document.querySelectorAll('.player-row').forEach(r => r.remove());
+  if (currentBtn) { currentBtn.textContent = '▶'; currentBtn.classList.remove('playing'); currentBtn.title = 'Play'; }
+  currentBtn = null;
+}
 
 function togglePlay(btn) {
-  const url = btn.dataset.url;
-  if (currentBtn === btn && currentAudio && !currentAudio.paused) {
-    currentAudio.pause(); btn.textContent = '▶'; btn.classList.remove('playing'); return;
-  }
-  if (currentAudio) { currentAudio.pause(); currentAudio.currentTime = 0; }
-  if (currentBtn && currentBtn !== btn) { currentBtn.textContent = '▶'; currentBtn.classList.remove('playing'); }
-  currentAudio = new Audio(url); currentBtn = btn;
-  btn.textContent = '⏸'; btn.classList.add('playing');
-  currentAudio.play().catch(() => { btn.textContent = '▶'; btn.classList.remove('playing'); });
-  currentAudio.addEventListener('ended', () => {
-    btn.textContent = '▶'; btn.classList.remove('playing'); currentAudio = null; currentBtn = null;
-  });
+  const wasOpen = currentBtn === btn;
+  closePlayer();
+  if (wasOpen) return;
+  const row = btn.closest('tr');
+  const tr = document.createElement('tr');
+  tr.className = 'player-row';
+  tr.innerHTML = `<td colspan="${row.children.length}" style="padding:6px 10px 12px;">
+    <iframe src="https://suno.com/embed/${encodeURIComponent(btn.dataset.id)}" title="Suno player"
+      style="width:100%;height:150px;border:0;border-radius:8px;display:block;"
+      allow="autoplay; encrypted-media" loading="lazy"></iframe></td>`;
+  row.after(tr);
+  currentBtn = btn;
+  btn.textContent = '✕'; btn.classList.add('playing'); btn.title = 'Close player';
 }
 
 function toggleLyrics(btn) {
@@ -734,6 +744,7 @@ async function loadData() {
       academic_level: s.academic_level ?? 'none',
       model_version:  s.model_version  ?? 'unknown',
       url:            s.url            ?? null,
+      id:             s.id             ?? null,
       audio_url:      s.audio_url      ?? null,
       full_lyrics:    s.full_lyrics    ?? s.prompt ?? null,
     }));
